@@ -28,7 +28,7 @@ class BulkSignTask extends ChangeNotifier {
       ? '一键签到'
       : allSigned
       ? (_unavailable > 0 ? '签到完成' : '已全部签到')
-      : '部分未完成';
+      : '继续签到';
   String get summary =>
       '$_status · 已签 $_success / $_total 个吧'
       '${_unavailable > 0 ? '，跳过 $_unavailable 个无法签到的吧' : ''}'
@@ -130,7 +130,7 @@ class BulkSignTask extends ChangeNotifier {
                   ? error
                   : const TiebaException('签到结果未确认，请核对', uncertain: true);
               final already =
-                  e.message.contains('已签到') || e.message.contains('已经签到');
+                  alreadySignedMessage(e.message);
               final unavailable =
                   !already &&
                   !e.uncertain &&

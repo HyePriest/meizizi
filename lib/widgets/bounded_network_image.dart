@@ -18,15 +18,34 @@ final _pendingDownloads = <String, _ImageDownload>{};
 class _ImageDownload {
   final cancelled = Completer<void>();
   late final Future<Uint8List> bytes;
+  bool responded = false;
+  final onResponse = <void Function()>[];
   int readers = 0;
 }
 
-Future<Uint8List> _sharedImageBytes(String url, Future<void> cancelled) async {
+Future<Uint8List> _sharedImageBytes(
+  String url,
+  Future<void> cancelled, {
+  void Function()? onResponse,
+}) async {
   final request = _pendingDownloads.putIfAbsent(url, () {
     final entry = _ImageDownload();
-    entry.bytes = downloadImageBytes(url, cancelled: entry.cancelled.future);
+    entry.bytes = downloadImageBytes(
+      url,
+      cancelled: entry.cancelled.future,
+      onResponse: () {
+        entry.responded = true;
+        for (final listener in entry.onResponse) {
+          listener();
+        }
+        entry.onResponse.clear();
+      },
+    );
     return entry;
   });
+  if (onResponse != null) {
+    request.responded ? onResponse() : request.onResponse.add(onResponse);
+  }
   request.readers++;
   try {
     return await Future.any([
@@ -47,10 +66,15 @@ Future<Uint8List> _sharedImageBytes(String url, Future<void> cancelled) async {
 
 /// A timeout must also close the socket, otherwise a retry can join the same
 /// pending image-cache entry or leave downloads running in the background.
+///
+/// The idle timeout is generous: on a slow mobile network an aborted download
+/// has to start over from zero, which is far slower than waiting. A host that
+/// never answers is covered by the mirror request in [BoundedNetworkImage].
 Future<Uint8List> downloadImageBytes(
   String url, {
   void Function(int, int?)? onProgress,
-  Duration idleTimeout = const Duration(seconds: 2),
+  void Function()? onResponse,
+  Duration idleTimeout = const Duration(seconds: 10),
   Duration totalTimeout = const Duration(seconds: 60),
   Future<void>? cancelled,
 }) async {
@@ -88,6 +112,7 @@ Future<Uint8List> downloadImageBytes(
       );
     }
     watch();
+    onResponse?.call();
     final bytes = await consolidateHttpClientResponseBytes(
       response,
       onBytesReceived: (received, total) {
@@ -148,7 +173,13 @@ class BoundedNetworkImage extends ImageProvider<BoundedNetworkImage> {
   ) async {
     // ResizeImage has separate decoded entries for list and post sizes, but
     // both can decode the same already downloaded bytes without another GET.
-    for (final source in [url, if (alternate != null) alternate!]) {
+    for (final source in {
+      url,
+      ?alternate,
+      // A full-size copy downloaded from another host or field (for example
+      // by a long-press preview) serves this request without another GET.
+      ...ImageBytes.originalsFor(url),
+    }) {
       final bytes = await ImageBytes.read(source);
       if (bytes == null) continue;
       try {
@@ -166,12 +197,22 @@ class BoundedNetworkImage extends ImageProvider<BoundedNetworkImage> {
     final hasAlternate = alternate != null && alternate != url;
     var failures = 0;
     var alternateStarted = false;
+    var primaryResponded = false;
     Timer? hedge;
     late void Function() startAlternate;
 
     Future<void> attempt(String source) async {
       try {
-        final bytes = await _sharedImageBytes(source, cancelled.future);
+        final bytes = await _sharedImageBytes(
+          source,
+          cancelled.future,
+          onResponse: source == url
+              ? () {
+                  primaryResponded = true;
+                  hedge?.cancel();
+                }
+              : null,
+        );
         if (result.isCompleted) return;
         final codec = await decode(
           await ui.ImmutableBuffer.fromUint8List(bytes),
@@ -198,12 +239,15 @@ class BoundedNetworkImage extends ImageProvider<BoundedNetworkImage> {
       alternateStarted = true;
       unawaited(attempt(alternate!));
     };
-    // Fast images use one request. A slow source does not hold up its mirror;
-    // keep the original alive until either source produces a decodable image.
-    if (hasAlternate) {
-      hedge = Timer(const Duration(milliseconds: 300), startAlternate);
-    }
+    // Only a source that has not answered at all is raced against its mirror.
+    // Once bytes are flowing a second full download would just split the
+    // bandwidth and make both slower; a failure still falls over at once.
     unawaited(attempt(url));
+    if (hasAlternate && !primaryResponded && !result.isCompleted) {
+      hedge = Timer(const Duration(milliseconds: 1500), () {
+        if (!primaryResponded) startAlternate();
+      });
+    }
     try {
       return await result.future;
     } catch (_) {

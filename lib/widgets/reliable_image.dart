@@ -170,7 +170,27 @@ class _ReliableImageState extends State<ReliableImage> {
       setState(_reset);
     },
     child: _preview != null
-        ? _previewImage()
+        // Never pass the lower-quality copy off as the finished image.
+        ? Stack(
+            fit: StackFit.passthrough,
+            children: [
+              _previewImage(),
+              const Positioned(
+                right: 6,
+                bottom: 6,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.refresh, size: 16, color: Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          )
         : widget.fallback ??
               SizedBox(
                 width: widget.width,
