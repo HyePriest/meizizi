@@ -174,7 +174,7 @@ class _SignButtonState extends State<SignButton> {
     } catch (e) {
       if (mounted && auth.bduss == identity) {
         if (e is TiebaException &&
-            (e.message.contains('已签到') || e.message.contains('已经签到')) &&
+            alreadySignedMessage(e.message) &&
             auth.bduss == identity) {
           await LocalStore.instance.markForumSigned(auth.activeId, widget.name);
           if (!mounted || auth.bduss != identity) return;

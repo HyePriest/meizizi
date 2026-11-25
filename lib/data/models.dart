@@ -102,6 +102,10 @@ class TiebaException implements Exception {
   String toString() => message;
 }
 
+/// Tieba answers a repeated sign with e.g. "亲，你之前已经签过了" (160002).
+bool alreadySignedMessage(String message) =>
+    RegExp(r'已签到|已经签到|已签过|已经签过|签过了|今天已签').hasMatch(message);
+
 bool unavailableForumMessage(String message) =>
     RegExp(r'本吧|该吧|此吧|这个吧|贴吧|吧已|吧被|吧不存在').hasMatch(message) &&
     RegExp(r'封禁|被封|封了|不存在|已关闭|已删除|暂停开放|暂不开放|停止服务|无法访问|已屏蔽').hasMatch(message) &&

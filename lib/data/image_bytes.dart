@@ -1,4 +1,5 @@
 import 'platform_session.dart';
+
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -13,6 +14,7 @@ import 'package:flutter/painting.dart';
 class ImageBytes {
   static final _memory = LinkedHashMap<String, Uint8List>();
   static final _previews = <String, String>{};
+  static final _originals = <String, String>{};
   static final _pendingReads = <String, Future<Uint8List?>>{};
   static final _imageIdentity = RegExp(
     r'([a-fA-F0-9]{32,40})\.(?:jpg|jpeg|png|webp|gif)(?:$|/)',
@@ -46,9 +48,34 @@ class ImageBytes {
     return bytes;
   }
 
+  static bool _isOriginal(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+        _identity(url) != url &&
+        uri.path.contains('/pic/item/');
+  }
+
+  /// Full-size URLs whose bytes may stand in for [url]: the one already in
+  /// memory first, then the canonical CDN paths that may be on disk.
+  static List<String> originalsFor(String url) {
+    final identity = _identity(url);
+    if (identity == url) return const [];
+    final file = _imageIdentity.firstMatch(Uri.parse(url).path)![0]!;
+    final name = file.endsWith('/') ? file.substring(0, file.length - 1) : file;
+    return {
+      ?_originals[identity],
+      for (final host in ['tiebapic.baidu.com', 'imgsrc.baidu.com'])
+        'https://$host/forum/pic/item/$name',
+    }.where((candidate) => candidate != url).toList();
+  }
+
   static Uint8List? preview(Iterable<String> urls) {
     for (final url in urls) {
-      final bytes = peek(url) ?? peek(_previews[_identity(url)] ?? '');
+      final identity = _identity(url);
+      final bytes =
+          peek(url) ??
+          peek(_originals[identity] ?? '') ??
+          peek(_previews[identity] ?? '');
       if (bytes != null) return bytes;
     }
     return null;
@@ -116,6 +143,7 @@ class ImageBytes {
   static Future<void> clearCache() {
     _memory.clear();
     _previews.clear();
+    _originals.clear();
     _size = 0;
     try {
       PaintingBinding.instance.imageCache
@@ -148,12 +176,14 @@ class ImageBytes {
     _size -= _memory.remove(url)?.length ?? 0;
     _memory[url] = bytes;
     _previews[_identity(url)] = url;
+    if (_isOriginal(url)) _originals[_identity(url)] = url;
     _size += bytes.length;
     while (_size > _memoryLimit || _memory.length > 256) {
       final oldest = _memory.keys.first;
       _size -= _memory.remove(oldest)!.length;
       final identity = _identity(oldest);
       if (_previews[identity] == oldest) _previews.remove(identity);
+      if (_originals[identity] == oldest) _originals.remove(identity);
     }
   }
 

@@ -480,8 +480,7 @@ class TiebaApi {
       throw TiebaException(
         message,
         uncertain:
-            !message.contains('已签到') &&
-            !message.contains('已经签到') &&
+            !alreadySignedMessage(message) &&
             !unavailableForumMessage(message),
       );
     }
